@@ -1,0 +1,149 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Maintenance Log System</title>
+    <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+    <style>
+        body { font-family: sans-serif; background-color: #f4f7f6; padding: 20px; color: #333; }
+        .container { max-width: 500px; background: white; padding: 25px; border-radius: 12px; box-shadow: 0 4px 15px rgba(0,0,0,0.1); margin: auto; }
+        h2 { color: #2c3e50; text-align: center; margin-bottom: 20px; }
+        label { display: block; margin-top: 15px; font-weight: bold; font-size: 0.9em; }
+        input, select, textarea { width: 100%; padding: 10px; margin-top: 5px; border: 1px solid #ddd; border-radius: 6px; box-sizing: border-box; }
+        .parts-section { margin-top: 20px; padding: 15px; border: 1px dashed #3498db; border-radius: 8px; background: #ebf5fb; }
+        .part-row { display: flex; gap: 10px; margin-bottom: 10px; }
+        .part-row input[type="text"] { flex: 3; }
+        .part-row input[type="number"] { flex: 1; }
+        button { width: 100%; padding: 12px; border: none; border-radius: 6px; cursor: pointer; font-weight: bold; margin-top: 10px; }
+        .btn-add { background-color: #3498db; color: white; font-size: 0.8em; }
+        .btn-save { background-color: #27ae60; color: white; font-size: 1.1em; margin-top: 25px; }
+        .btn-save:hover { background-color: #219150; }
+    </style>
+</head>
+<body>
+
+<div class="container">
+    <h2>Equipment Maintenance</h2>
+    
+    <form id="maintenanceForm">
+        <label for="asset-select">Asset (Equipment)</label>
+        <select id="asset-select" required>
+            <option value="">Loading equipment...</option>
+        </select>
+
+        <label for="technician">Technician Name</label>
+        <input type="text" id="technician" placeholder="Who is performing the work?" required>
+
+        <label for="service_type">Service Type</label>
+        <select id="service_type">
+            <option value="Preventive">Preventive</option>
+            <option value="Corrective">Corrective</option>
+        </select>
+
+        <label for="description">Task Description</label>
+        <textarea id="description" rows="3" placeholder="Explain what was done..." required></textarea>
+
+        <div class="parts-section">
+            <span style="font-weight: bold; color: #3498db;">Spare Parts / Supplies</span>
+            <div id="spare-parts-list">
+                <div class="part-row">
+                    <input type="text" placeholder="Part name (e.g. Belt)" class="p-name">
+                    <input type="number" placeholder="Qty" class="p-qty" min="1">
+                </div>
+            </div>
+            <button type="button" class="btn-add" onclick="addPartRow()">+ Add Another Part</button>
+        </div>
+
+        <button type="submit" class="btn-save">Save Maintenance Log</button>
+    </form>
+</div>
+
+<script>
+    // --- CONFIGURACIÓN DE SUPABASE ---
+    const SUPABASE_URL = 'https://xkneqoyhyjaqqovgidkr.supabase.co'; // REEMPLAZA ESTO
+    const SUPABASE_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InhrbmVxb3loeWphcXFvdmdpZGtyIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NzMyNjUwNTIsImV4cCI6MjA4ODg0MTA1Mn0.IZ7P6CnzU8IW5inD9XVjuRLBcnWWxOPDlnfpAGriqrw'; // REEMPLAZA ESTO
+    const _supabase = supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
+
+    // 1. Cargar equipos en el selector
+    async function loadAssets() {
+        const { data, error } = await _supabase.from('assets').select('id_asset, asset_name').order('asset_name');
+        const select = document.getElementById('asset-select');
+        if (error) {
+            console.error('Error loading assets:', error);
+            select.innerHTML = '<option>Error loading list</option>';
+        } else {
+            select.innerHTML = '<option value="">-- Choose Asset --</option>';
+            data.forEach(item => {
+                select.innerHTML += `<option value="${item.id_asset}">${item.asset_name}</option>`;
+            });
+        }
+    }
+
+    // 2. Agregar fila de repuestos
+    function addPartRow() {
+        const container = document.getElementById('spare-parts-list');
+        const row = document.createElement('div');
+        row.className = 'part-row';
+        row.innerHTML = `
+            <input type="text" placeholder="Part name" class="p-name">
+            <input type="number" placeholder="Qty" class="p-qty" min="1">
+        `;
+        container.appendChild(row);
+    }
+
+    // 3. GUARDAR TODO EL LOG Y LOS REPUESTOS
+    document.getElementById('maintenanceForm').addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const btn = e.target.querySelector('.btn-save');
+        btn.disabled = true;
+        btn.innerText = "Saving...";
+
+        const assetId = document.getElementById('asset-select').value;
+        const tech = document.getElementById('technician').value;
+        const type = document.getElementById('service_type').value;
+        const desc = document.getElementById('description').value;
+
+        // A. Insertar en maintenance_logs
+        const { data: logData, error: logError } = await _supabase
+            .from('maintenance_logs')
+            .insert([{ id_asset: assetId, technician: tech, service_type: type, task_description: desc }])
+            .select();
+
+        if (logError) {
+            alert("Error saving log: " + logError.message);
+            btn.disabled = false;
+            return;
+        }
+
+        const logId = logData[0].id_log;
+
+        // B. Recolectar y guardar repuestos (si hay)
+        const names = document.querySelectorAll('.p-name');
+        const qties = document.querySelectorAll('.p-qty');
+        const partsToInsert = [];
+
+        names.forEach((nameInput, index) => {
+            if (nameInput.value.trim() !== "") {
+                partsToInsert.push({
+                    id_log: logId,
+                    part_name: nameInput.value,
+                    quantity: parseInt(qties[index].value) || 1
+                });
+            }
+        });
+
+        if (partsToInsert.length > 0) {
+            const { error: partsError } = await _supabase.from('spare_parts').insert(partsToInsert);
+            if (partsError) console.error("Error saving parts:", partsError);
+        }
+
+        alert("Maintenance successfully recorded!");
+        location.reload(); // Recargar para limpiar
+    });
+
+    loadAssets();
+</script>
+
+</body>
+</html>
